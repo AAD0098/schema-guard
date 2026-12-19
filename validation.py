@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Callable
+from typing import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -135,6 +135,23 @@ def validate_payload(
         )
         return False, body
     return True, sanitized
+
+
+def validate_batch(
+    payloads: Iterable[Any],
+    schema: dict[str, FieldRule],
+    allow_extra: bool = False,
+) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+    """Return sanitized items in input order and error bodies by zero-based input index."""
+    valid_items = []
+    errors_by_index = {}
+    for index, payload in enumerate(payloads):
+        ok, result = validate_payload(payload, schema, allow_extra=allow_extra)
+        if ok:
+            valid_items.append(result)
+        else:
+            errors_by_index[index] = result
+    return valid_items, errors_by_index
 
 
 def to_json_schema(schema: dict[str, FieldRule], *, allow_extra=False):
