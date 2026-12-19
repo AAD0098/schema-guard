@@ -27,3 +27,5 @@ Each delay is random between zero and a ceiling that starts at half a second
 and doubles up to 30 seconds. Enable INFO logging on the `retry` logger to
 see the next attempt number and delay. Run `python -m unittest -v` to test
 without making network requests or waiting for delays.
+
+Use total_timeout in seconds to bound backoff and prevent starting later attempts after the deadline. Set an I/O timeout inside the operation too. The wrapper cannot interrupt a running call.

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from typing import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -20,6 +22,20 @@ class FieldRule:
     items: FieldRule | None = None
     min_items: int | None = None
     max_items: int | None = None
+
+    choices: tuple | None = None
+    pattern: str | None = None
+    validator: Callable[[Any], str | None] | None = None
+    _regex: re.Pattern | None = field(init=False, default=None, repr=False, compare=False)
+
+    def __post_init__(self):
+        if self.pattern is not None:
+            if not isinstance(self.pattern, str):
+                raise ValueError("pattern must be a string")
+            try:
+                object.__setattr__(self, "_regex", re.compile(self.pattern))
+            except re.error as exc:
+                raise ValueError("Invalid field pattern") from exc
 
 
 def error_response(
@@ -74,17 +90,28 @@ def validate_payload(
                 return fail(f"max_value_{rule.max_value}")
         if isinstance(value, (dict, list)) and depth > max_depth:
             return fail("max_depth_exceeded")
+        prior_errors = len(details)
         if isinstance(value, dict) and rule.fields is not None:
-            return visit(value, rule.fields, path + ".", depth)
+            value = visit(value, rule.fields, path + ".", depth)
         if isinstance(value, list):
             if rule.min_items is not None and len(value) < rule.min_items:
                 return fail(f"min_items_{rule.min_items}")
             if rule.max_items is not None and len(value) > rule.max_items:
                 return fail(f"max_items_{rule.max_items}")
             if rule.items is not None:
-                return [
+                value = [
                     clean(v, rule.items, f"{path}[{i}]", depth + 1) for i, v in enumerate(value)
                 ]
+        if len(details) != prior_errors:
+            return None
+        if rule.choices is not None and value not in rule.choices:
+            return fail("invalid_choice")
+        if isinstance(value, str) and rule._regex is not None and not rule._regex.fullmatch(value):
+            return fail("pattern_mismatch")
+        if rule.validator is not None:
+            issue = rule.validator(value)
+            if issue is not None:
+                return fail(issue)
         return value
 
     def visit(obj, fields, prefix, depth):
@@ -145,6 +172,10 @@ def to_json_schema(schema: dict[str, FieldRule], *, allow_extra=False):
             node.update(properties(rule.fields))
         if rule.items is not None:
             node["items"] = export(rule.items)
+        if rule.choices is not None:
+            node["enum"] = list(rule.choices)
+        if rule.pattern is not None:
+            node["pattern"] = "^(?:" + rule.pattern + ")$"
         return node
 
     def properties(fields):
