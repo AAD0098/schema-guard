@@ -28,6 +28,9 @@ class FieldRule:
     validator: Callable[[Any], str | None] | None = None
     _regex: re.Pattern | None = field(init=False, default=None, repr=False, compare=False)
 
+    deprecated: bool = False
+    deprecation_note: str | None = None
+
     def __post_init__(self):
         if self.pattern is not None:
             if not isinstance(self.pattern, str):
@@ -57,9 +60,11 @@ def validate_payload(
     *,
     allow_extra: bool = False,
     max_depth: int = 16,
+    warnings: list[dict] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """Validate a mapping payload against field rules.
 
+    Supply a list via warnings to collect deprecated field paths separately.
     Returns (True, sanitized_payload) on success, or (False, error_body) on failure.
     """
     if not isinstance(payload, dict):
@@ -118,6 +123,8 @@ def validate_payload(
         result = {}
         for name, rule in fields.items():
             path = prefix + name
+            if rule.deprecated and name in obj and warnings is not None:
+                warnings.append({"field": path, "issue": "deprecated", "note": rule.deprecation_note})
             if obj.get(name) is None:
                 if rule.required:
                     details.append({"field": path, "issue": "missing_required_field"})
@@ -176,6 +183,8 @@ def to_json_schema(schema: dict[str, FieldRule], *, allow_extra=False):
             node["enum"] = list(rule.choices)
         if rule.pattern is not None:
             node["pattern"] = "^(?:" + rule.pattern + ")$"
+        if rule.deprecated:
+            node["deprecated"] = True
         return node
 
     def properties(fields):
@@ -190,3 +199,17 @@ def to_json_schema(schema: dict[str, FieldRule], *, allow_extra=False):
         "type": "object",
         **properties(schema),
     }
+
+def validate_batch(payloads, schema, allow_extra=False, *, warnings=None):
+    """Return cleaned items in order and errors keyed by zero-based input index."""
+    valid, errors = [], {}
+    for index, payload in enumerate(payloads):
+        notices = [] if warnings is not None else None
+        ok, result = validate_payload(payload, schema, allow_extra=allow_extra, warnings=notices)
+        if notices:
+            warnings.extend(dict(entry, index=index) for entry in notices)
+        if ok:
+            valid.append(result)
+        else:
+            errors[index] = result
+    return valid, errors
