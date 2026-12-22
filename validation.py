@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Callable
 from dataclasses import dataclass, field
@@ -52,6 +53,42 @@ def error_response(
             "details": details or [],
         }
     }
+
+
+def coerce_strings(payload: dict[str, Any], schema: dict[str, FieldRule]) -> dict[str, Any]:
+    """Copy query parameters, leaving failed conversions for validate_payload to report."""
+    def convert(value, rule):
+        if not isinstance(value, str):
+            return value
+        expected = rule.expected_type
+        types = expected if isinstance(expected, tuple) else (expected,)
+        if isinstance(value, types):
+            return value
+        text = value.strip()
+        for kind in types:
+            if kind is bool:
+                normalized = text.lower()
+                if normalized in ("true", "1", "false", "0"):
+                    return normalized in ("true", "1")
+            elif kind in (int, float) and "_" not in text:
+                try:
+                    number = kind(text)
+                except ValueError:
+                    continue
+                if kind is int or math.isfinite(number):
+                    return number
+        return value
+
+    result = payload.copy()
+    for name, rule in schema.items():
+        if name not in payload:
+            continue
+        value = payload[name]
+        if isinstance(value, list) and rule.items is not None:
+            result[name] = [convert(item, rule.items) for item in value]
+        else:
+            result[name] = convert(value, rule)
+    return result
 
 
 def validate_payload(
