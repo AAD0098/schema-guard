@@ -91,19 +91,27 @@ def coerce_strings(payload: dict[str, Any], schema: dict[str, FieldRule]) -> dic
     return result
 
 
+def _check_max_keys(max_keys):
+    if max_keys is not None and (type(max_keys) is not int or max_keys < 0):
+        raise ValueError("max_keys must be a nonnegative integer or None")
+
+
 def validate_payload(
     payload: Any,
     schema: dict[str, FieldRule],
     *,
     allow_extra: bool = False,
     max_depth: int = 16,
+    max_keys: int | None = None,
     warnings: list[dict] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """Validate a mapping payload against field rules.
 
+    max_keys bounds each validated object, counting even ignored keys.
     Supply a list via warnings to collect deprecated field paths separately.
     Returns (True, sanitized_payload) on success, or (False, error_body) on failure.
     """
+    _check_max_keys(max_keys)
     if not isinstance(payload, dict):
         _, body = error_response("invalid_payload", "Request payload must be a JSON object.")
         return False, body
@@ -132,6 +140,8 @@ def validate_payload(
                 return fail(f"max_value_{rule.max_value}")
         if isinstance(value, (dict, list)) and depth > max_depth:
             return fail("max_depth_exceeded")
+        if isinstance(value, dict) and max_keys is not None and len(value) > max_keys:
+            return fail("max_keys_exceeded")
         prior_errors = len(details)
         if isinstance(value, dict) and rule.fields is not None:
             value = visit(value, rule.fields, path + ".", depth)
@@ -172,7 +182,10 @@ def validate_payload(
                 details.append({"field": prefix + str(name), "issue": "unexpected_field"})
         return result
 
-    sanitized = visit(payload, schema, "", 0)
+    if max_keys is not None and len(payload) > max_keys:
+        details.append({"field": "$", "issue": "max_keys_exceeded"})
+    else:
+        sanitized = visit(payload, schema, "", 0)
     if details:
         _, body = error_response(
             "validation_error", "One or more fields failed validation.", details
@@ -237,12 +250,15 @@ def to_json_schema(schema: dict[str, FieldRule], *, allow_extra=False):
         **properties(schema),
     }
 
-def validate_batch(payloads, schema, allow_extra=False, *, warnings=None):
+def validate_batch(payloads, schema, allow_extra=False, *, warnings=None, max_keys=None):
     """Return cleaned items in order and errors keyed by zero-based input index."""
+    _check_max_keys(max_keys)
     valid, errors = [], {}
     for index, payload in enumerate(payloads):
         notices = [] if warnings is not None else None
-        ok, result = validate_payload(payload, schema, allow_extra=allow_extra, warnings=notices)
+        ok, result = validate_payload(
+            payload, schema, allow_extra=allow_extra, warnings=notices, max_keys=max_keys
+        )
         if notices:
             warnings.extend(dict(entry, index=index) for entry in notices)
         if ok:
