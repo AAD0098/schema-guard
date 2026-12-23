@@ -27,6 +27,18 @@ accepts strings, they stay strings. Otherwise tuple types are tried in order.
 Unknown keys and invalid values remain available for normal validation errors.
 Nested objects are left untouched.
 
+### Object size
+
+Pass `max_keys=100` to `validate_payload` or `validate_batch` to reject
+each validated object with more than 100 keys before examining its fields.
+Keys count even with `allow_extra=True`. Nested objects and typed list
+items have their own limits. The error detail uses `max_keys_exceeded`
+with `$` for the root or the usual field path for nested objects.
+
+The default is `None` (unlimited). Zero allows only empty objects.
+Negative values and non-integers raise `ValueError`. The check runs on
+parsed objects and does not limit incoming JSON bytes or visit ignored values.
+
 ## Run Tests
 
 ```bash
